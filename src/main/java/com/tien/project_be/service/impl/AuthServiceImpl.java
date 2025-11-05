@@ -1,25 +1,38 @@
 package com.tien.project_be.service.impl;
 
-import com.tien.project_be.dto.request.*;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Random;
+
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.tien.project_be.dto.request.ForgotPasswordRequest;
+import com.tien.project_be.dto.request.LoginRequest;
+import com.tien.project_be.dto.request.RegisterRequest;
+import com.tien.project_be.dto.request.ResetPasswordRequest;
+import com.tien.project_be.dto.request.VerifyOtpRequest;
 import com.tien.project_be.dto.response.LoginResponse;
 import com.tien.project_be.dto.response.RegisterResponse;
 import com.tien.project_be.entity.PasswordResetToken;
 import com.tien.project_be.entity.User;
-import com.tien.project_be.exception.*;
+import com.tien.project_be.exception.AccountNotVerifiedException;
+import com.tien.project_be.exception.EmailAlreadyExistsException;
+import com.tien.project_be.exception.EmailNotFoundException;
+import com.tien.project_be.exception.InvalidCredentialsException;
+import com.tien.project_be.exception.InvalidOtpException;
+import com.tien.project_be.exception.OtpExpiredException;
+import com.tien.project_be.exception.OtpNotFoundException;
 import com.tien.project_be.repository.PasswordResetTokenRepository;
 import com.tien.project_be.repository.UserRepository;
 import com.tien.project_be.service.AuthService;
 import com.tien.project_be.service.EmailService;
 import com.tien.project_be.util.JwtUtil;
-import lombok.RequiredArgsConstructor;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.Random;
+import lombok.RequiredArgsConstructor;
 
 @Service
 @RequiredArgsConstructor
@@ -66,18 +79,13 @@ public class AuthServiceImpl implements AuthService {
         token.setExpiredAt(LocalDateTime.now().plusMinutes(10));
         tokenRepository.save(token);
 
-        emailService.sendSimpleMessage(
-                request.getEmail(),
-                "Xác minh tài khoản",
-                "Mã OTP của bạn là: " + otp
-        );
+        // Gửi email bất đồng bộ (không block response)
+        sendEmailAsync(request.getEmail(), otp);
 
         return new RegisterResponse(
                 user,
-                "Đăng ký thành công! Vui lòng kiểm tra email để xác thực tài khoản"
-        );
+                "Đăng ký thành công! Vui lòng kiểm tra email để xác thực tài khoản");
     }
-
 
     @Override
     public LoginResponse login(LoginRequest request) {
@@ -98,8 +106,7 @@ public class AuthServiceImpl implements AuthService {
                 user.getName(),
                 user.getEmail(),
                 token,
-                "Đăng nhập thành công"
-        );
+                "Đăng nhập thành công");
     }
 
     @Override
@@ -117,7 +124,8 @@ public class AuthServiceImpl implements AuthService {
         token.setExpiredAt(LocalDateTime.now().plusMinutes(10));
         tokenRepository.save(token);
 
-        emailService.sendSimpleMessage(email, "Mã OTP đặt lại mật khẩu", "OTP của bạn là: " + otp);
+        // Gửi email bất đồng bộ
+        sendResetPasswordEmailAsync(email, otp);
 
         return "Mã OTP đã được gửi đến email của bạn. Vui lòng kiểm tra hộp thư";
     }
@@ -173,5 +181,30 @@ public class AuthServiceImpl implements AuthService {
         tokenRepository.deleteByEmailAndPurpose(request.getEmail(), "RESET_PASSWORD");
 
         return "Đổi mật khẩu thành công! Bạn có thể đăng nhập với mật khẩu mới";
+    }
+
+    @Async
+    protected void sendEmailAsync(String email, String otp) {
+        try {
+            emailService.sendSimpleMessage(
+                    email,
+                    "Xác minh tài khoản",
+                    "Mã OTP của bạn là: " + otp);
+        } catch (Exception e) {
+            // Log error nhưng không throw để không ảnh hưởng đến response
+            System.err.println("Failed to send email to " + email + ": " + e.getMessage());
+        }
+    }
+
+    @Async
+    protected void sendResetPasswordEmailAsync(String email, String otp) {
+        try {
+            emailService.sendSimpleMessage(
+                    email,
+                    "Mã OTP đặt lại mật khẩu",
+                    "OTP của bạn là: " + otp);
+        } catch (Exception e) {
+            System.err.println("Failed to send reset password email to " + email + ": " + e.getMessage());
+        }
     }
 }
